@@ -41,3 +41,21 @@ jobs:
         run: |
           gh workflow run ci.yaml --repo "$GITHUB_REPOSITORY" \
             --ref "$GITHUB_REF_NAME" -f publish_cache="$PUBLISH_CACHE"
+
+      - name: Send ntfy notification
+        if: failure()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$NTFY_TOPIC" ]; then
+            echo "::warning::NTFY_TOPIC secret not set; skipping notification."
+            exit 0
+          fi
+          curl -fsS \
+            -H "Title: dotfiles flake update failed" \
+            -H "Priority: high" \
+            -H "Tags: rotating_light" \
+            -H "Click: $RUN_URL" \
+            -d "Weekly flake update failed on ${GITHUB_REF_NAME}" \
+            "https://ntfy.sh/$NTFY_TOPIC"

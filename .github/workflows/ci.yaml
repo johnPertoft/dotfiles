@@ -161,3 +161,26 @@ jobs:
           path: ${{ runner.temp }}/selective-cache/
           if-no-files-found: ignore
           retention-days: 7
+
+  notify:
+    needs: [check, build]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send ntfy notification
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MESSAGE: ${{ github.workflow }} failed on ${{ github.ref_name }} (${{ github.event_name }})
+        run: |
+          if [ -z "$NTFY_TOPIC" ]; then
+            echo "::warning::NTFY_TOPIC secret not set; skipping notification."
+            exit 0
+          fi
+          curl -fsS \
+            -H "Title: dotfiles CI failed" \
+            -H "Priority: high" \
+            -H "Tags: rotating_light" \
+            -H "Click: $RUN_URL" \
+            -d "$MESSAGE" \
+            "https://ntfy.sh/$NTFY_TOPIC"
