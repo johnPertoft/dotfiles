@@ -131,7 +131,7 @@ Gaps, roughly by priority:
 6. **Housekeeping**: `nix.gc.automatic`; `boot.loader.systemd-boot.configurationLimit`
    so `/boot` can't fill and break a switch.
 7. **No detection**: the monitoring hub isn't wired, so failures/intrusions go
-   unnoticed.
+   unnoticed. Plan in §10.
 8. **Optional**: LUKS with TPM2 auto-unlock (easiest at a reinstall);
    cherry-picked kernel sysctls (`kernel.dmesg_restrict`, `kernel.kptr_restrict`,
    `security.protectKernelImage`) rather than the whole
@@ -346,10 +346,69 @@ With impermanence: assert that every enabled service's state dir (plus
 attrset entries), and that ZFS hosts set `networking.hostId`. Use `warnings`
 for preferences (e.g. floating image tags).
 
+## 10. Alerting
+
+Added 2026-12-02. Today the hub (Prometheus, Loki, Grafana on the Pi) has
+dashboards but no alert rules, and nothing reaches a phone.
+
+### Channel: ntfy
+
+- Push to the phone via the ntfy app. Free, open source, one `curl` per alert.
+  CI already uses it (`NTFY_TOPIC` repo secret, failure-only `notify` job).
+- On public ntfy.sh the **topic name is the only access control**: long random
+  name (`openssl rand -hex 16`), never committed. On the hosts, load it from an
+  `EnvironmentFile=` / sops/agenix secret, not a Nix string (would land in the
+  world-readable `/nix/store`; this repo is public too).
+- Separate topics per source (CI, homelab, ...) so each can be muted or given
+  its own priority in the app.
+- Self-hosting later: `services.ntfy-sh` on a homelab box. But then the alert
+  path depends on that box being up (see dead-man's switch below).
+
+### Grafana alerts (primary)
+
+Prerequisite: finish the hub wiring from
+`services/monitoring/default.nix` (Pi Prometheus scrapes `thinkcentre:9100`,
+Loki listens on the tailnet). Until then Grafana sees nothing from this box.
+
+Then provision alert rules + a webhook contact point to ntfy via Grafana's
+NixOS provisioning options (recent ntfy versions can render Grafana webhook
+payloads; verify against current docs):
+
+| Rule                                           | Catches                                     |
+| ---------------------------------------------- | ------------------------------------------- |
+| `node_systemd_unit_state{state="failed"} == 1` | Any crashed/failed unit on either host      |
+| `up == 0`                                      | Exporter/host unreachable (as seen from Pi) |
+| Filesystem free < ~10%                         | Full disks, `/boot` filling (gap 6)         |
+| Pi CPU temp / throttling                       | Heat, bad PSU                               |
+| Memory pressure on the ThinkCentre             | Jellyfin transcodes, leaks                  |
+
+The node exporter already has the `systemd` collector on both hosts, so the
+first rule needs no extra exporter. This makes per-unit
+`OnFailure=notify@%n.service` hooks unnecessary; they'd only add value as an
+alert path that doesn't depend on the Pi.
+
+Later sources for the same contact point: smartd and scrub results (§5),
+`sanoid --monitor-snapshots` freshness (§7), backup job failures (§6).
+
+### Dead-man's switch (the hub can't report its own death)
+
+If the Pi, Prometheus or Grafana dies, no rule fires. Add an external check:
+a systemd timer on each host pings a free healthchecks.io check every few
+minutes; a missed ping alerts via its ntfy integration. Also covers power and
+internet outages at home.
+
+### Optional / skip
+
+- Nice to have: Transmission `script-torrent-done` → ntfy; Home Assistant
+  automations (it has an ntfy integration, verify).
+- Skip: fail2ban ban notifications (constant noise on anything exposed).
+
 ## Suggested order (whenever this is picked up)
 
 1. Cheap hardening: auto-upgrade decision, `nix.gc`, boot entry limit,
    `AllowUsers`, personal SSH key, Tailscale ACLs, `useRoutingFeatures`.
+   Plus detection (§10): wire the hub, Grafana alert rules to ntfy,
+   healthchecks.io dead-man's switch.
 2. `systemd-analyze security` baseline; harden Transmission, Jellyfin, Mealie.
 3. Assertions for the existing "must" rules.
 4. Disks: buy mirror disks (+ vault hardware); write disko configs; VM-test.
