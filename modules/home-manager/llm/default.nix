@@ -11,6 +11,9 @@ let
   # don't lag behind their upstream releases like nixpkgs stable does.
   agents = llm-agents.packages.${pkgs.stdenv.system};
 
+  # MCP server + `jupyter-mcp-lab` launcher (see packages/jupyter-mcp).
+  jupyterMcp = self.packages.${pkgs.stdenv.hostPlatform.system}.jupyter-mcp;
+
   # Auto-discover skills: every subdirectory of ./skills becomes a skill
   # entry. Drop a new <skill-name>/SKILL.md in there and it loads next
   # switch — no edits to this file needed. Per-home modules can merge
@@ -74,6 +77,9 @@ in
       # ai: one-shot terminal prompt wrapping `claude -p` (reuses its login,
       # MCP off, terse output). Lives here alongside the agent CLIs it shells out to.
       self.packages.${pkgs.stdenv.hostPlatform.system}.ai
+
+      # Puts `jupyter-mcp-lab` on PATH for the jupyter MCP server below.
+      jupyterMcp
     ];
 
     # Shared MCP servers, defined once and fanned out to every client below
@@ -92,6 +98,9 @@ in
           disabledTests = (old.disabledTests or [ ]) ++ [ "test_read_text_file" ];
         }));
         context7.command = lib.getExe pkgs.context7-mcp;
+        # Live JupyterLab notebooks. Needs `jupyter-mcp-lab` running in the
+        # project first; see packages/jupyter-mcp.
+        jupyter.command = lib.getExe jupyterMcp;
       };
     };
 
